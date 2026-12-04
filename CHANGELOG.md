@@ -3,6 +3,12 @@
 Versions are CalVer (`YYYY.M.N` — Nth release of that month). This file is
 generated from `js/changelog.js` by `make-changelog.js`; edit there, not here.
 
+## [2026.12.1] — 2026-12-04
+
+- Tenant export: a helloid-tenant.json from the helloid-portal skill loads in one drop. The reconciliation, vault, business rules, field mapping, granted entitlements and historic actions each land where their own file would, and the system configuration and entitlement actions feed the two new views.
+- Systems (Design): every target and source system with its connector, settings, correlation, permissions, scripts and latest snapshot or import, and a thresholds table that flags systems where a mass removal would not be stopped.
+- Entitlement actions (Design): enforcement runs per system with their progress (runs without progress for an hour are flagged as stalled), open actions, entitlements blocked by a threshold with the people they affect, and failed actions with the HelloID log.
+
 ## [2026.11.3] — 2026-11-18
 
 - Rule journey (Design): the business-rule export explained in four steps. Explore puts every rule in a plain sentence and lets you search and filter on rule, department, title or entitlement, and shows which rules grant the same entitlement. Stack picks a person from the vault, or a profile made from the values the rules select on, and shows the rules stacking layer by layer: what each adds and what was already there. Timeline follows one person through their contracts, with a lane per rule, the stacked total on top, and zoom on a joiner, mover or leaver; stretches that hold only through a rule's time frame are hatched. Tidy up lists rules that add nothing, entitlements granted twice except in the time frame, drafts and rules that reach few people, over a rules × entitlements matrix.
