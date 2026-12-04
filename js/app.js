@@ -64,7 +64,7 @@
     const root = document.getElementById('view-root');
     root.innerHTML = '';
     const worksEmpty = state.view === 'settings' || state.view === 'snapshots' || state.view === 'sources' ||
-      state.view === 'nedap' || state.view === 'fieldmap' || state.view === 'scripts' || state.view === 'choose';
+      state.view === 'nedap' || state.view === 'fieldmap' || state.view === 'systems' || state.view === 'actions' || state.view === 'scripts' || state.view === 'choose';
     if (!state.model && (!worksEmpty || (HR.dashboard && HR.dashboard.active()))) { emptyState(root); return; }
     /* A dashboard is a fence, not a hint: a view outside it does not render. */
     if (HR.dashboard && HR.dashboard.active() && !HR.dashboard.views().includes(state.view)) {
@@ -422,6 +422,7 @@
     if (/^\s*[{[]/.test(text)) {
       let peek = null;
       try { peek = JSON.parse(text); } catch (e) { return null; }
+      if (peek && peek.kind === 'helloid-tenant-export') return 'tenant';
       if (HR.config.looksLikeSettings(peek)) return 'settings';
       if (HR.config.looksLikeProductMap(peek)) return 'productmap';
       if (HR.config.looksLikeMatchBook(peek)) return 'matchbook';
@@ -456,7 +457,7 @@
         U.toast(T('toast.unknownFormat', { headers: (headerOf(text) || []).slice(0, 6).join(', ') }), 10000);
         return;
       }
-      if (expected && kind !== expected) {
+      if (expected && kind !== expected && kind !== 'tenant') {   // a tenant export fills every slot
         U.toast(T('toast.slotMismatch', { expected: T('src.' + expected), got: T('src.' + kind) }), 9000);
         return;
       }
@@ -607,6 +608,61 @@
     go('products');
   }
 
+  /**
+   * One file from helloid-portal `export`: every part goes through the importer its own
+   * file would. Reconciliation first, so the vault joins that data point; the review of
+   * unmapped items (if any) is where it ends, as after a plain reconciliation import.
+   */
+  async function importTenantExport(doc, fileName) {
+    const p = doc.parts || {};
+    const day = String(doc.exportedAt || '').slice(0, 10);
+    const done = [];
+    if (p.recon) { await importTextNow(p.recon, `ReconciliationReport_${day}.csv`); done.push(T('src.recon')); }
+    if (p.vault) { await importVault(JSON.stringify(p.vault), `Vault_${day}.json`); done.push(T('src.vault')); }
+    if (p.rules) { await importRules(p.rules, `rules_${day}.csv`); done.push(T('src.rules')); }
+    /* The sidekick holds one field mapping: Active Directory's when there is one. */
+    const maps = Object.entries(p.fieldMappings || {}).filter(([, m]) => m);
+    const map = maps.find(([k]) => /active directory/i.test(k)) || maps[0];
+    if (map) { await importFieldMapping(JSON.stringify(map[1]), `${map[0]}_${day}.json`); done.push(T('src.fieldmapping')); }
+    if (p.granted) { await importActivity(p.granted, `granted_${day}.csv`); done.push(T('src.granted')); }
+    if (p.history) { await importActivity(p.history, `history_${day}.csv`); done.push(T('src.history')); }
+    if (p.targetSystems || p.sourceSystems) { importSystems(doc, fileName); done.push(T('nav.systems')); }
+    if (p.enforcement) {
+      const names = Object.fromEntries((p.targetSystems || []).map(t => [t.system.systemId, t.system.displayName]));
+      const text = JSON.stringify(Object.assign({ exportedAt: doc.exportedAt || null, systems: names }, p.enforcement));
+      state.enforcement = JSON.parse(text);
+      state.importedAt.enforcement = Date.now(); state.fileNames.enforcement = fileName;
+      HR.store.saveContext({ enforcement: text, importedAt: state.importedAt, fileNames: state.fileNames });
+      done.push(T('nav.actions'));
+    }
+    if (!done.length) { U.toast(T('toast.tenantExportEmpty'), 6000); return; }
+    U.toast(T('toast.tenantExportLoaded', { tenant: doc.tenant || fileName, parts: done.join(', ') }), 8000);
+    if (state.review) go('classify', { filter: 'unclassified' }); else go('overview');
+  }
+
+  /* Source and target configuration for the systems view. Without the bulky parts the view
+     does not read (entitlement lists, the connector README), so the stored copy stays small. */
+  function importSystems(doc, fileName) {
+    const cfg = c => {
+      if (!c || !c.repositoryMetaData) return c;
+      const r = Object.assign({}, c.repositoryMetaData); delete r.readmeHtml;
+      return Object.assign({}, c, { repositoryMetaData: r });
+    };
+    const p = doc.parts;
+    const text = JSON.stringify({
+      tenant: doc.tenant || '', exportedAt: doc.exportedAt || null,
+      targets: (p.targetSystems || []).map(t => ({ system: t.system, configuration: cfg(t.configuration),
+        mappingFields: t.mappingExport && t.mappingExport.MappingFields ? t.mappingExport.MappingFields.length : null,
+        entitlements: (t.entitlements || []).length, resources: t.resources || null, dependents: t.dependents || [], snapshot: t.snapshot || null })),
+      sources: (p.sourceSystems || []).map(s => ({ system: s.system, configuration: cfg(s.configuration), import: s.import || null }))
+    });
+    state.tenantConfig = JSON.parse(text);
+    state.raw.tenantConfig = text;
+    state.importedAt.tenantConfig = Date.now();
+    state.fileNames.tenantConfig = fileName;
+    HR.store.saveContext({ tenantConfig: text, importedAt: state.importedAt, fileNames: state.fileNames });
+  }
+
   /** The product catalogue: price, risk factor, time limit, return behaviour. */
   async function importProducts(text, fileName) {
     let parsed;
@@ -637,6 +693,7 @@
   async function importJsonFile(text, fileName) {
     let peek = null;
     try { peek = JSON.parse(text); } catch (e) { /* handled below */ }
+    if (peek && peek.kind === 'helloid-tenant-export') return importTenantExport(peek, fileName);
     if (peek && HR.config.looksLikeSettings(peek)) {
       try {
         const counts = HR.config.importJson(text);
@@ -1512,6 +1569,8 @@
       try { if (ctx.audit) state.audit = HR.audit.parse(ctx.audit, named('audit', 'helloid-audit.json')); } catch (e) { /* stale */ }
       try { if (ctx.saconfig) state.saconfig = parseSaConfig(JSON.parse(ctx.saconfig), named('saconfig', 'helloid-sa-config.json')); } catch (e) { /* stale */ }
       try { if (ctx.fieldMapping) state.fieldMapping = HR.fieldmap.parse(ctx.fieldMapping, named('fieldMapping', 'fieldMapping.json')); } catch (e) { /* stale */ }
+      try { if (ctx.enforcement) state.enforcement = JSON.parse(ctx.enforcement); } catch (e) { /* stale */ }
+      try { if (ctx.tenantConfig) { state.tenantConfig = JSON.parse(ctx.tenantConfig); state.raw.tenantConfig = ctx.tenantConfig; } } catch (e) { /* stale */ }
       try { if (ctx.rules) state.ruleSet = HR.rules.parse(ctx.rules, named('rules', 'rules.csv')); } catch (e) { /* stale */ }
       try { if (ctx.vault) state.vault = HR.vault.parse(ctx.vault, named('vault', 'vault.json')); } catch (e) { /* stale */ }
       try { if (ctx.granted) state.granted = HR.activity.parse(ctx.granted, named('granted', 'entitlements.csv')); } catch (e) { /* stale */ }

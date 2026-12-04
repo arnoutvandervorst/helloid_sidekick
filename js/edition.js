@@ -41,7 +41,7 @@
     },
     consult: {
       groups: [
-        ['model', ['mining', 'conventions', 'fieldmap', 'nedap', 'matching', 'products', 'scripts', 'rules', 'journey']],
+        ['model', ['mining', 'conventions', 'fieldmap', 'systems', 'nedap', 'matching', 'products', 'scripts', 'rules', 'journey']],
         ['who', ['people', 'org', 'accounts', 'permissions']],
         ['data', ['sources', 'snapshots']],
         ['out', ['settings']]
@@ -52,7 +52,7 @@
       groups: [
         ['state', ['overview', 'policies', 'audit', 'risk', 'cost']],
         ['who', ['accounts', 'permissions', 'people', 'matching', 'org', 'conventions']],
-        ['model', ['mining', 'rules', 'journey', 'products', 'scripts', 'nedap', 'fieldmap', 'activity', 'explain']],
+        ['model', ['mining', 'rules', 'journey', 'products', 'scripts', 'nedap', 'fieldmap', 'systems', 'activity', 'actions', 'explain']],
         ['data', ['diff', 'snapshots', 'sources']],
         ['out', ['board', 'settings']]
       ],
